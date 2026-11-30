@@ -51,31 +51,33 @@ def kolla():
     print("Avsändare:", [(x.get("name"), x.get("active")) for x in d.get("senders", [])])
 
 
-def skicka(lista):
+def skicka(lista, vad="bada"):
     if not lista.isdigit():
         sys.exit("Ange listans id.")
     lista = int(lista)
     mejl = json.load(open(os.path.join(MAPP, "mejl.json"), encoding="utf-8"))
     html = open(os.path.join(MAPP, "mejl.html"), encoding="utf-8").read()
     sms = json.load(open(os.path.join(MAPP, "sms.json"), encoding="utf-8"))
-    s, d = anrop("POST", "/emailCampaigns", {
-        "name": mejl["namn"], "subject": mejl["amne"], "previewText": mejl.get("forhand", ""),
-        "sender": mejl["avsandare"], "replyTo": mejl["avsandare"]["email"],
-        "htmlContent": html, "recipients": {"listIds": [lista]}, "inlineImageActivation": False,
-    })
-    print("Mejlkampanj skapad:", s, d.get("id", d))
-    if s == 201:
-        s2, d2 = anrop("POST", f"/emailCampaigns/{d['id']}/sendNow")
-        print("Mejlet skickas:", s2, d2 or "ok")
-    s, d = anrop("POST", "/smsCampaigns", {
-        "name": sms["namn"], "sender": sms["avsandare"], "content": sms["text"],
-        "recipients": {"listIds": [lista]}, "unicodeEnabled": False,
-    })
-    print("Sms-kampanj skapad:", s, d.get("id", d))
-    if s == 201:
-        s2, d2 = anrop("POST", f"/smsCampaigns/{d['id']}/sendNow")
-        print("Sms:et skickas:", s2, d2 or "ok")
+    if vad in ("bada", "mejl"):
+        s, d = anrop("POST", "/emailCampaigns", {
+            "name": mejl["namn"], "subject": mejl["amne"], "previewText": mejl.get("forhand", ""),
+            "sender": mejl["avsandare"], "replyTo": mejl["avsandare"]["email"],
+            "htmlContent": html, "recipients": {"listIds": [lista]}, "inlineImageActivation": False,
+        })
+        print("Mejlkampanj skapad:", s, d.get("id", d))
+        if s == 201:
+            s2, d2 = anrop("POST", f"/emailCampaigns/{d['id']}/sendNow")
+            print("Mejlet skickas:", s2, d2 or "ok")
+    if vad in ("bada", "sms"):
+        s, d = anrop("POST", "/smsCampaigns", {
+            "name": sms["namn"], "sender": sms["avsandare"], "content": sms["text"],
+            "recipients": {"listIds": [lista]}, "unicodeEnabled": False,
+        })
+        print("Sms-kampanj skapad:", s, d.get("id", d))
+        if s == 201:
+            s2, d2 = anrop("POST", f"/smsCampaigns/{d['id']}/sendNow")
+            print("Sms:et skickas:", s2, d2 or "ok")
 
 
 if __name__ == "__main__":
-    {"kolla": lambda: kolla(), "skicka": lambda: skicka(sys.argv[2] if len(sys.argv) > 2 else "")}[sys.argv[1]]()
+    {"kolla": lambda: kolla(), "skicka": lambda: skicka(sys.argv[2] if len(sys.argv) > 2 else "", sys.argv[3] if len(sys.argv) > 3 else "bada")}[sys.argv[1]]()
