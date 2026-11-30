@@ -9,7 +9,7 @@ on:
         description: "diagnos = visa det sparade, provkor = mät en runda först (sparas inte), tradera = hur aktiva annonser hämtas, brevo = väntelistans formulär hos Brevo, doman = svarar märkesbörsen.se för besökare"
         default: diagnos
         type: choice
-        options: [diagnos, provkor, tradera, brevo, doman]
+        options: [diagnos, provkor, tradera, brevo, doman, stripe]
 
 permissions:
   contents: read
@@ -47,6 +47,16 @@ jobs:
           curl -sS -m 30 "$url" -o brevo.html -w "HTTP %{http_code}\n"
           grep -oE '<form[^>]*>' brevo.html || true
           grep -oE '<(input|select)[^>]*>' brevo.html | sed -E 's/ (class|style|placeholder|data-[a-z-]+)="[^"]*"//g' || true
+      - name: Stripe-nyckeln (visar aldrig nyckeln)
+        if: inputs.steg == 'stripe'
+        env:
+          K: ${{ secrets.STRIPE_KEY }}
+        run: |
+          echo "Början: ${K:0:8}  Längd: ${#K}"
+          [[ "$K" =~ [[:space:]] ]] && echo "Nyckeln innehåller mellanslag eller radbrytning" || echo "Inga mellanslag"
+          T=$(printf '%s' "$K" | tr -d '[:space:]')
+          curl -sS -m 20 -u "$T:" https://api.stripe.com/v1/checkout/sessions?limit=1 -o svar.json -w "HTTP %{http_code}\n"
+          jq -r '.error | if . then "\(.type) \(.code // "") \(.message // "" | gsub("[rsp]k_(live|test)_[A-Za-z0-9*]+"; "[nyckel]"))" else "OK" end' svar.json
       - name: Svarar märkesbörsen.se
         if: inputs.steg == 'doman'
         run: |

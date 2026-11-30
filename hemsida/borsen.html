@@ -1,10 +1,6 @@
 <!doctype html>
 <html lang="sv">
 <head>
-<script>
-// Före lanseringen ser besökare på märkesbörsen.se bara väntelistan. Den som öppnat sidan med ?alarm en gång (eller sparat sin GitHub-nyckel här) kommer in som vanligt.
-(function(){try{if(/[?&]alarm\b/.test(location.search))localStorage.setItem("agare","1");if(location.hostname.endsWith("github.io")||location.hostname==="localhost"||localStorage.getItem("agare")||localStorage.getItem("inloggning")||/[?&](betalt|inloggning)=/.test(location.search)||JSON.parse(localStorage.getItem("nyckel")||"\"\""))return;}catch(e){}location.replace("/vantelista/")})();
-</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Märkesbörsen</title>
@@ -193,8 +189,6 @@ footer .friskriv{max-width:720px;margin:8px auto 0;font-size:12.5px;line-height:
 .plan .per{color:var(--svag);font-size:14px}
 .plan .spar{color:var(--gron);font-size:14px;font-weight:600;min-height:21px}
 .plan .knapp{margin-top:12px;width:100%}
-.erbjudande{max-width:900px;margin:0 auto 26px;text-align:center;padding:12px 18px;border-radius:14px;background:color-mix(in srgb,var(--guld) 16%,var(--kort));border:1px solid color-mix(in srgb,var(--guld) 45%,transparent);font-size:15px}
-.erbjudande b{color:var(--guldljus)}
 .konto{max-width:560px;margin:0 auto;text-align:center;padding:28px 24px;border-radius:22px;background:var(--kort);border:1px solid var(--linje);box-shadow:var(--skugga)}
 .konto h2{font-size:26px;margin-bottom:8px}
 .konto p{color:var(--svag);margin:0 0 18px}
@@ -480,7 +474,6 @@ body{background:radial-gradient(900px 480px at 10% -5%,color-mix(in srgb,#c9a24f
       <div class="over">Allt ingår, du väljer hur länge</div>
       <h2>Ju längre, desto billigare</h2>
     </div>
-    <div class="erbjudande" id="erbjudande"><b>Står du på väntelistan?</b> De första 50 får 50 % rabatt på första månaden.</div>
     <div class="planer" id="planer"></div>
     <div class="priskort">
       <div class="over">Det här ingår i alla</div>
@@ -532,7 +525,7 @@ body{background:radial-gradient(900px 480px at 10% -5%,color-mix(in srgb,#c9a24f
       <details><summary>Hur ofta uppdateras börsen?</summary><p>Mätningarna går flera gånger om dagen, och varje märke och kategori mäts om ungefär en gång per dygn.</p></details>
       <details><summary>Är börsen kopplad till Vinted eller Tradera?</summary><p>Nej. Märkesbörsen är en oberoende tjänst och har inget samarbete med Vinted, Tradera eller Plick. Vi läser bara det som syns i deras öppna annonser.</p></details>
       <details><summary>Lovar ni att jag tjänar pengar?</summary><p>Nej, och det ska ingen göra. Börsen visar vad som säljer och till vilket pris, så att du kan fatta bättre beslut. Skick, storlek, frakt och avgifter påverkar vad du tjänar på varje plagg.</p></details>
-      <details><summary>Kan jag säga upp?</summary><p>Ja. 1 månad kan du säga upp när du vill. 6 månader och 1 år betalar du i förskott, och du kan säga upp dem så att de inte förnyas. Du har alltid tillgång perioden ut, och 14 dagars ångerrätt.</p></details>
+      <details><summary>Kan jag säga upp?</summary><p>Ja. 1 månad kan du säga upp när du vill. 6 månader och 1 år betalar du en gång i förskott, och de förnyas inte av sig själva. Du har alltid tillgång perioden ut, och 14 dagars ångerrätt.</p></details>
     </div>
   </div>
 </section>
