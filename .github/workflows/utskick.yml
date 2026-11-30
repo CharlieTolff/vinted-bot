@@ -1,0 +1,32 @@
+name: Utskick till väntelistan
+
+# Startas för hand. "kolla" visar bara antal (aldrig mejl eller nummer, loggen är öppen).
+# "skicka" skickar mejlet och sms:et i mappen utskick till väntelistan via Brevo. Görs bara när Charlie sagt ok.
+on:
+  workflow_dispatch:
+    inputs:
+      steg:
+        description: "kolla = visa listor och sms-krediter, skicka = skicka mejl och sms"
+        default: kolla
+        type: choice
+        options: [kolla, skicka]
+      lista:
+        description: "Listans id hos Brevo (från kolla). Behövs för skicka."
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  utskick:
+    runs-on: ubuntu-latest
+    env:
+      BREVO_KEY: ${{ secrets.BREVO_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Kolla
+        if: inputs.steg == 'kolla'
+        run: python3 utskick/brevo.py kolla
+      - name: Skicka
+        if: inputs.steg == 'skicka'
+        run: python3 utskick/brevo.py skicka "${{ inputs.lista }}"
