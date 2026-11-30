@@ -7,7 +7,9 @@ const ORT = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/";
 const MAPP = location.pathname.includes("/borsen/") ? "../modeller/" : "modeller/";
 const MODELLER = {
   isnet: {fil: "isnet-general-use.onnx", mb: 47, storlek: 1024, medel: [0.5, 0.5, 0.5], std: [1, 1, 1]},
-  human: {fil: "u2net_human_seg.onnx", mb: 44, storlek: 320, medel: [0.485, 0.456, 0.406], std: [0.229, 0.224, 0.225]},
+  // MODNet hittar hela personen, även jeans och händer längst ner i bilden.
+  // Den kör på bildens egna proportioner och ger ett färdigt värde 0–1.
+  person: {fil: "modnet.onnx", mb: 7, storlek: 512, medel: [0.5, 0.5, 0.5], std: [0.5, 0.5, 0.5], proportioner: true},
 };
 const MAX_SIDA = 2400;  // större bilder krymps, Vinted och Tradera visar ändå inte mer
 
@@ -130,40 +132,93 @@ function skala(a, sw, sh, w, h){
 const klipp = (x, a, b) => x < a ? a : x > b ? b : x;
 
 async function korModell(namn, bild, w, h){
-  const m = MODELLER[namn], s = m.storlek;
-  const c = new OffscreenCanvas(s, s), g = c.getContext("2d");
+  const m = MODELLER[namn], k = m.storlek / Math.max(w, h);
+  const sw = m.proportioner ? Math.max(32, Math.round(w * k / 32) * 32) : m.storlek;
+  const sh = m.proportioner ? Math.max(32, Math.round(h * k / 32) * 32) : m.storlek;
+  const c = new OffscreenCanvas(sw, sh), g = c.getContext("2d");
   g.imageSmoothingQuality = "high";
-  g.drawImage(bild, 0, 0, s, s);
-  const px = g.getImageData(0, 0, s, s).data;
+  g.drawImage(bild, 0, 0, sw, sh);
+  const px = g.getImageData(0, 0, sw, sh).data, S = sw * sh;
   let max = 1e-6;
-  for (let i = 0; i < px.length; i++) if ((i & 3) !== 3 && px[i] > max) max = px[i];
-  const x = new Float32Array(3 * s * s);
-  for (let i = 0; i < s * s; i++) for (let k = 0; k < 3; k++) x[k * s * s + i] = (px[i * 4 + k] / max - m.medel[k]) / m.std[k];
-  const ut = await kor(namn, new ort.Tensor("float32", x, [1, 3, s, s]));
-  const o = ut.data.subarray(0, s * s);
-  let lo = Infinity, hi = -Infinity;
-  for (const v of o) { if (v < lo) lo = v; if (v > hi) hi = v; }
-  const n = new Float32Array(s * s), d = Math.max(hi - lo, 1e-6);
-  for (let i = 0; i < n.length; i++) n[i] = (o[i] - lo) / d;
-  return skala(n, s, s, w, h);
+  if (m.proportioner) max = 255;
+  else for (let i = 0; i < px.length; i++) if ((i & 3) !== 3 && px[i] > max) max = px[i];
+  const x = new Float32Array(3 * S);
+  for (let i = 0; i < S; i++) for (let k = 0; k < 3; k++) x[k * S + i] = (px[i * 4 + k] / max - m.medel[k]) / m.std[k];
+  const ut = await kor(namn, new ort.Tensor("float32", x, [1, 3, sh, sw]));
+  const o = ut.data.subarray(0, S), n = new Float32Array(S);
+  if (m.proportioner) for (let i = 0; i < S; i++) n[i] = klipp(o[i], 0, 1);
+  else {
+    let lo = Infinity, hi = -Infinity;
+    for (const v of o) { if (v < lo) lo = v; if (v > hi) hi = v; }
+    const d = Math.max(hi - lo, 1e-6);
+    for (let i = 0; i < S; i++) n[i] = (o[i] - lo) / d;
+  }
+  return skala(n, sw, sh, w, h);
 }
 
 async function maskFor(bild, w, h){
   const isnet = await korModell("isnet", bild, w, h);
   if (lage !== "person") {
-    for (let i = 0; i < isnet.length; i++) isnet[i] = klipp((isnet[i] - 0.1) / 0.8, 0, 1);
-    return isnet;
+    // Ett plagg på en soffa eller säng: halvsäkra partier är oftast underlaget
+    // (filten bakom kragen), så gränsen ligger högre än för en person.
+    for (let i = 0; i < isnet.length; i++) isnet[i] = klipp((isnet[i] - 0.7) / 0.25, 0, 1);
+    return tunnaBort(isnet, w, h);
   }
-  const human = await korModell("human", bild, w, h);
+  const human = await korModell("person", bild, w, h);
   // Människomodellen avgör vad som hör till motivet (så element o.d. åker bort),
   // den skarpare isnet-modellen ger kanterna.
   const grov = gauss(human.map(v => v > 0.5 ? 1 : 0), w, h, 6);
   const alfa = new Float32Array(w * h);
   for (let i = 0; i < alfa.length; i++) {
     const a = grov[i] > 0.2 ? klipp((isnet[i] - 0.1) / 0.8, 0, 1) : 0;
-    // isnet tappar ibland hud; där människomodellen är säker får den bestämma.
-    alfa[i] = Math.max(a, klipp((human[i] - 0.6) / 0.3, 0, 1));
+    // isnet är osäker på mörka partier längst ner (jeans, händer i fickor); där
+    // personmodellen är säker får den bestämma. Men bara där isnet ser något alls,
+    // för personmodellen räknar ofta väggen mellan arm och kropp som person.
+    alfa[i] = Math.max(a, isnet[i] > 0.12 ? klipp((human[i] - 0.6) / 0.3, 0, 1) : 0);
   }
+  return alfa;
+}
+
+// Smala utskott som går ut till bildens kant (en sladd, en söm i soffan) hör
+// inte till plagget. Galgen och snören går inte ut till kanten och ligger kvar.
+function tunnaBort(alfa, w, h){
+  const N = w * h, sm = Math.max(w, h), r = Math.max(2, sm / 160);
+  const fast = new Float32Array(N);
+  for (let i = 0; i < N; i++) fast[i] = alfa[i] > 0.5 ? 1 : 0;
+  const krymp = gauss(fast, w, h, r);
+  for (let i = 0; i < N; i++) krymp[i] = krymp[i] > 0.9 ? 1 : 0;
+  const tjock = gauss(krymp, w, h, r * 1.3);
+  const tunn = new Uint8Array(N);
+  for (let i = 0; i < N; i++) tunn[i] = alfa[i] > 0.05 && tjock[i] < 0.08 ? 1 : 0;
+  const sedd = new Uint8Array(N), ko = new Int32Array(N);
+  for (let s = 0; s < N; s++) {
+    if (!tunn[s] || sedd[s]) continue;
+    let a = 0, b = 0, kant = false;
+    sedd[s] = 1; ko[b++] = s;
+    while (a < b) {
+      const i = ko[a++], x = i % w, y = (i - x) / w;
+      if (x === 0 || y === 0 || x === w - 1 || y === h - 1) kant = true;
+      for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, y > 0 ? i - w : -1, y < h - 1 ? i + w : -1])
+        if (j >= 0 && tunn[j] && !sedd[j]) { sedd[j] = 1; ko[b++] = j; }
+    }
+    if (kant) for (let k = 0; k < b; k++) alfa[ko[k]] = 0;
+  }
+  // Lösa småbitar (en tråd från filten, en prick bredvid galgen) tas bort.
+  // Allt som sitter ihop med plagget, som galgen, ligger kvar.
+  const bit = new Int32Array(N).fill(-1), storlek = [];
+  for (let s = 0; s < N; s++) {
+    if (bit[s] >= 0 || alfa[s] < 0.05) continue;
+    let a = 0, b = 0;
+    bit[s] = storlek.length; ko[b++] = s;
+    while (a < b) {
+      const i = ko[a++], x = i % w, y = (i - x) / w;
+      for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, y > 0 ? i - w : -1, y < h - 1 ? i + w : -1])
+        if (j >= 0 && bit[j] < 0 && alfa[j] >= 0.05) { bit[j] = storlek.length; ko[b++] = j; }
+    }
+    storlek.push(b);
+  }
+  const storst = Math.max(0, ...storlek);
+  for (let i = 0; i < N; i++) if (bit[i] >= 0 && storlek[bit[i]] < storst * 0.01) alfa[i] = 0;
   return alfa;
 }
 
@@ -202,6 +257,10 @@ function tappaGlipor(alfa, I, w, h){
         const cl = LUM[0] * c[0] + LUM[1] * c[1] + LUM[2] * c[2];
         // Färgtonen väger tyngre än ljusheten: golvet i skugga är fortfarande golv.
         const dl = (l - cl) * 0.3, dr = (r - l) - (c[0] - cl), db = (bl - l) - (c[2] - cl);
+        // Glipan har ungefär bakgrundens ljushet (skugga gör den högst lite mörkare).
+        // Ett mörkt plagg mot ett ljusare golv har samma gråton men är långt mörkare.
+        const kv = (l + 8) / (cl + 8);
+        if (kv < 0.55 || kv > 1.6) continue;
         const d = dl * dl + 4 * (dr * dr + db * db);
         if (d < bast) bast = d;
       }
@@ -210,7 +269,51 @@ function tappaGlipor(alfa, I, w, h){
   }
   // Bara sammanhängande fläckar räknas, inte enstaka pixlar.
   const sl = gauss(lik, w, h, sm / 250);
-  for (let i = 0; i < N; i++) if (sl[i] > 0.45) alfa[i] *= 1 - klipp((sl[i] - 0.45) / 0.2, 0, 1);
+  // Glipor är små jämfört med motivet. En stor fläck är en del av plagget
+  // (eller huden) som bara råkar ha bakgrundens färg, och den ligger kvar.
+  // Fläckarna mäts med en lösare gräns, så att ett plagg med fläckvis
+  // bakgrundsfärg hänger ihop till en stor fläck i stället för många små.
+  const LOS = 0.15;
+  const flack = new Int32Array(N).fill(-1), storlek = [];
+  let motiv = 0;
+  for (let i = 0; i < N; i++) if (alfa[i] > 0.5) motiv++;
+  const ko = new Int32Array(N);
+  for (let s = 0; s < N; s++) {
+    if (flack[s] >= 0 || sl[s] <= LOS || alfa[s] < 0.03) continue;
+    const id = storlek.length; let n = 0, a = 0, b = 0;
+    flack[s] = id; ko[b++] = s;
+    while (a < b) {
+      const i = ko[a++]; n++;
+      const x = i % w, y = (i - x) / w;
+      for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, y > 0 ? i - w : -1, y < h - 1 ? i + w : -1])
+        if (j >= 0 && flack[j] < 0 && sl[j] > LOS && alfa[j] >= 0.03) { flack[j] = id; ko[b++] = j; }
+    }
+    storlek.push(n);
+  }
+  // En glipa är omsluten av motivet (ben runt om, arm och kropp på sidorna).
+  // En fläck vars kant mest ligger mot bakgrunden är motivets egen kant,
+  // t.ex. en arm mot en vägg i samma färg som huden.
+  const kant = new Float32Array(storlek.length), utkant = new Float32Array(storlek.length), r = Math.max(2, Math.round(sm / 300));
+  for (let i = 0; i < N; i++) {
+    const f = flack[i]; if (f < 0) continue;
+    const x = i % w, y = (i - x) / w;
+    let ytter = false, mot = false;
+    for (const [ex, ey] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+      const nx = x + ex, ny = y + ey;
+      if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+      if (flack[ny * w + nx] !== f) ytter = true;
+    }
+    if (!ytter) continue;
+    kant[f]++;
+    for (const [ex, ey] of [[-r, 0], [r, 0], [0, -r], [0, r]]) {
+      const nx = klipp(x + ex, 0, w - 1), ny = klipp(y + ey, 0, h - 1);
+      if (alfa[ny * w + nx] < 0.03) mot = true;
+    }
+    if (mot) utkant[f]++;
+  }
+  const maxGlipa = motiv * 0.04;
+  const tas = storlek.map((n, f) => n <= maxGlipa && utkant[f] < 0.25 * kant[f]);
+  for (let i = 0; i < N; i++) if (flack[i] >= 0 && tas[flack[i]]) alfa[i] *= 1 - klipp((sl[i] - 0.45) / 0.2, 0, 1);
   return alfa;
 }
 
@@ -362,7 +465,7 @@ let jobbar = false;
 function ritaLage(){
   $("fblage").querySelectorAll("[data-l]").forEach(b => b.classList.toggle("vald", b.dataset.l === lage));
   if ($("fbarmar")) $("fbarmar").hidden = lage !== "person";
-  const mb = MODELLER.isnet.mb + (lage === "person" ? MODELLER.human.mb : 0);
+  const mb = MODELLER.isnet.mb + (lage === "person" ? MODELLER.person.mb : 0);
   $("fbstorlek").textContent = `Första gången laddas bildverktyget ner (ungefär ${mb} MB), sedan går det fort.`;
 }
 function nyttKort(fil){
@@ -390,7 +493,7 @@ async function fixa(j){
   try {
     const visa = (andel, text) => steg(text || `Laddar ner bildverktyget … ${Math.round(andel * 100)} %`);
     await session("isnet", visa);
-    if (lage === "person") await session("human", visa);
+    if (lage === "person") await session("person", visa);
     const bild = await createImageBitmap(j.fil);
     const f = Math.min(1, MAX_SIDA / Math.max(bild.width, bild.height));
     const w = Math.round(bild.width * f), h = Math.round(bild.height * f);
