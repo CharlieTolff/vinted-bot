@@ -20,6 +20,8 @@ const URSPRUNG = [/^https:\/\/xn--mrkesbrsen-q5a5t\.se$/, /^https:\/\/charlietol
 export default {
   // En gång om dagen (se wrangler.toml): mejla den som bevakar ett märke när priset ändrats mycket.
   async scheduled(event, env, ctx) {
+    // Var tionde minut: starta Vinted-larmen på GitHub (GitHubs eget schema hoppar ofta över körningar).
+    if (event.cron === "*/10 * * * *") { ctx.waitUntil(startaLarmen(env)); return; }
     ctx.waitUntil(kollaBevakningar(env));
   },
   async fetch(req, env) {
@@ -164,6 +166,18 @@ async function sluta(t, env) {
 
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
 const krText = v => Math.round(v).toLocaleString("sv-SE") + " kr";
+
+async function startaLarmen(env) {
+  if (!env.GITHUB_NYCKEL) return;
+  // Väntar redan en körning i kön behövs ingen ny.
+  const H = {Authorization: `Bearer ${env.GITHUB_NYCKEL}`, Accept: "application/vnd.github+json", "User-Agent": "markesborsen-las"};
+  const k = await fetch(`https://api.github.com/repos/${env.REPO}/actions/workflows/bevaka.yml/runs?status=queued&per_page=1`, {headers: H});
+  if (k.ok && ((await k.json()).total_count || 0) > 0) return;
+  const r = await fetch(`https://api.github.com/repos/${env.REPO}/actions/workflows/bevaka.yml/dispatches`, {
+    method: "POST", headers: {...H, "Content-Type": "application/json"}, body: JSON.stringify({ref: "main"}),
+  });
+  if (!r.ok) console.log("Kunde inte starta larmen:", r.status);
+}
 
 async function kollaBevakningar(env) {
   const P = await priser(env);
