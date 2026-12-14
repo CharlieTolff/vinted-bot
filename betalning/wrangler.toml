@@ -13,9 +13,9 @@ REPO = "CharlieTolff/vinted-bot"
 # Låsets egen adress (för länken i bevakningsmejlen).
 LAS_URL = "https://markesborsen.markesborsen.workers.dev"
 
-# Bevakade märken kollas varje morgon (06:30 UTC).
+# Bevakade märken kollas varje morgon (06:30 UTC). Vinted-larmen startas var tionde minut.
 [triggers]
-crons = ["30 6 * * *"]
+crons = ["30 6 * * *", "*/10 * * * *"]
 
 [[kv_namespaces]]
 binding = "DATA"
